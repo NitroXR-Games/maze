@@ -42,10 +42,30 @@ export class HUD {
       this.root.appendChild(this.teleEl);
       document.body.appendChild(this.root);
 
-      this.victoryEl = document.createElement('div');
-      this.victoryEl.style.cssText = 'position:fixed;top:40%;left:50%;transform:translate(-50%,-50%);z-index:11;display:none;font-family:monospace;font-size:2rem;color:gold;background:rgba(0,0,0,0.75);padding:24px 48px;border:2px solid gold;border-radius:12px;';
-      this.victoryEl.textContent = 'MAZE COMPLETE!';
-      document.body.appendChild(this.victoryEl);
+      // End-of-run screen. Victory and defeat share one panel so the player
+      // gets the same affordance either way - and, crucially, a way to start
+      // again. The old victory banner was a single `display:block` that
+      // never cleared: the run ended and the only thing left to do was
+      // reload the page.
+      //
+      // It is game state, not debug chrome, so it deliberately survives the
+      // H toggle - the same rule the victory banner followed.
+      this.endEl = document.createElement('div');
+      this.endEl.id = 'nitro-end-screen';
+      this.endEl.style.cssText = 'position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);z-index:40;display:none;font-family:monospace;text-align:center;background:rgba(0,0,0,0.88);padding:28px 44px;border:2px solid gold;border-radius:12px;';
+      this.endTitleEl = document.createElement('div');
+      this.endTitleEl.style.cssText = 'font-size:2rem;color:gold;';
+      this.endDetailEl = document.createElement('div');
+      this.endDetailEl.style.cssText = 'margin-top:14px;font-size:1rem;color:#e8e8e8;';
+      this.restartBtn = document.createElement('button');
+      this.restartBtn.type = 'button';
+      this.restartBtn.textContent = 'PLAY AGAIN (R)';
+      this.restartBtn.style.cssText = 'margin-top:20px;font-family:monospace;font-size:1rem;padding:10px 24px;cursor:pointer;background:#00ff41;color:#000;border:none;border-radius:6px;';
+      this.restartBtn.addEventListener('click', () => this.onRestart?.());
+      this.endEl.appendChild(this.endTitleEl);
+      this.endEl.appendChild(this.endDetailEl);
+      this.endEl.appendChild(this.restartBtn);
+      document.body.appendChild(this.endEl);
 
       // Honour a previously hidden HUD on load.
       this._applyVisibility();
@@ -61,10 +81,13 @@ export class HUD {
     this._fps = 0;
   }
 
-  showCaught(seconds) {
+  showCaught(seconds, livesLeft = null) {
     this.caught = true;
     if (!this.isDOM) return;
-    this.caughtEl.textContent = `CAUGHT! — back to the start · ${seconds}s safe`;
+    const lives = livesLeft === null
+      ? ''
+      : ` · ${livesLeft} ${livesLeft === 1 ? 'life' : 'lives'} left`;
+    this.caughtEl.textContent = `CAUGHT! — back to the start${lives} · ${seconds}s safe`;
     this.caughtEl.style.display = 'block';
     clearTimeout(this._caughtTimer);
     this._caughtTimer = setTimeout(() => {
@@ -189,7 +212,39 @@ export class HUD {
 
   // Victory is a game state, not debug chrome, so it survives hiding the HUD.
 
-  showVictory() {
-    if (this.isDOM) this.victoryEl.style.display = 'block';
+  // The end-of-run panel. One panel for both outcomes, so the player always
+  // finds the same "PLAY AGAIN" affordance and never has to guess whether
+  // the game is still running.
+  showEndScreen({ title, seconds, steps, tone = 'victory', catches = null } = {}) {
+    if (!this.isDOM) return;
+    const colour = tone === 'defeat' ? '#ff6b6b' : 'gold';
+    this.endTitleEl.textContent = title ?? '';
+    this.endTitleEl.style.color = colour;
+    this.endEl.style.borderColor = colour;
+    const parts = [`Time: ${seconds}s`, `Steps: ${steps}`];
+    if (catches !== null && catches !== undefined) parts.push(`Caught: ${catches}`);
+    this.endDetailEl.textContent = parts.join(' · ');
+    this.endEl.style.display = 'block';
+    try {
+      this.restartBtn.focus?.();
+    } catch {
+      // Focus is a nicety; a browser that refuses it must not break the screen.
+    }
+  }
+
+  hideEndScreen() {
+    if (!this.isDOM) return;
+    this.endEl.style.display = 'none';
+  }
+
+  // A new run starts from zero. The step counter's baseline and carry have
+  // to be cleared too: the first movement of the new run must be measured
+  // from the new run's own start, not from where the old run ended, or the
+  // leftover fraction of a cell is credited to the wrong run.
+  resetRun() {
+    this.steps = 0;
+    this._carry = 0;
+    this._lastPos = null;
+    this.startTime = Date.now();
   }
 }
