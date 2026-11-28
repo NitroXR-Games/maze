@@ -25,7 +25,12 @@ function installDOM(pref) {
     },
   };
   globalThis.document = {
-    createElement: () => ({ style: {}, appendChild() {} }),
+    // A real element has more than style and appendChild: the HUD also
+    // wires a click handler on the restart button and focuses it.
+    createElement: () => ({
+      style: {}, textContent: '', id: '',
+      appendChild() {}, addEventListener() {}, setAttribute() {}, focus() {}
+    }),
     body,
   };
   globalThis.localStorage = {
