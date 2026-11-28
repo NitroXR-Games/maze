@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>NitroXR Maze - Debug Viewer</title>
+    <title>NitroXR Maze</title>
     <style>
         html, body {
             background: #121212;
@@ -89,6 +89,12 @@
             font-weight: bold;
             font-size: 0.8rem;
         }
+        /* The pill reports a real GET /health probe. It starts grey, never
+           green: "not checked yet" and "verified alive" are different facts,
+           and the markup must not claim LIVE before a check has succeeded. */
+        .status-pill.checking { background: #6b6b6b; color: #fff; }
+        .status-pill.live { background: #00ff41; color: #000; }
+        .status-pill.offline { background: #ff3b3b; color: #000; }
         /* H hides the HUD overlay AND the page's debug chrome. The victory
            banner is deliberately NOT hidden - it is game state, not debug. */
         body.hud-hidden .header,
@@ -100,8 +106,8 @@
 </head>
 <body>
     <div class="header">
-        <h1>NITROXR MAZE DEBUGGER</h1>
-        <span class="status-pill">LIVE RUNTIME (cloud.nitroxr.com)</span>
+        <h1>NITROXR MAZE</h1>
+        <span class="status-pill checking" id="status-pill">CHECKING RUNTIME…</span>
         <div class="hint">V — change view &nbsp;·&nbsp; H — hide UI &nbsp;·&nbsp; L or / — toggle console</div>
         <div class="key-readout" id="key-readout">key: —</div>
     </div>

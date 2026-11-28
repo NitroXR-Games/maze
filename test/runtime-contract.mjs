@@ -29,7 +29,8 @@ const installed = JSON.parse(
 // Every NitroXR member the game source touches, with the kind it must be.
 // Kept as an explicit list so adding a call without adding a check fails here.
 const CLOUD_FNS = ['saveLayout', 'getLayout', 'listLayouts', 'deleteLayout',
-  'getLeaderboard', 'resolveAsset', 'listAssets', 'registerAsset', 'submitGhost', 'getGhost'];
+  'getLeaderboard', 'resolveAsset', 'listAssets', 'registerAsset', 'submitGhost', 'getGhost',
+  'checkHealth'];
 const SCENE_FNS = ['getViewYaw', 'isPresentingXR', 'getInput', 'createEntity', 'removeEntity', 'clear'];
 
 await check(`declared pin ${declared} is satisfied by installed ${installed}`, () => {

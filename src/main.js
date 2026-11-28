@@ -11,10 +11,11 @@ import { CameraRig } from './CameraRig.js';
 import { resolveCatches } from './Sentinel.js';
 import { dailySeed } from './DailyChallenge.js';
 import { Scoring } from './Scoring.js';
+import { StatusPill } from './StatusPill.js';
 import { NitroXR, getPlayerId, AudioManager } from './nitroxr.js';
 
 let config;
-let scene, maze, player, hud, ghosts, avatars, editor, camRig, audio;
+let scene, maze, player, hud, ghosts, avatars, editor, camRig, audio, statusPill;
 const playerId = getPlayerId();
 
 // Audio helper - module level so both start() and gameLoop() can access it.
@@ -92,6 +93,13 @@ async function start() {
   camRig = new CameraRig(scene, maze);
   hud.setView(camRig.label);
   bindViewToggle();
+
+  // Runtime status pill. Deliberately NOT awaited: this is a GET /health
+  // probe against the Worker, and the game must boot whether or not that
+  // Worker answers. The pill starts grey and only turns green once the
+  // Worker has actually said it is alive.
+  statusPill = new StatusPill();
+  statusPill.start();
 
   // Audio: start background music (will auto-resume on first user gesture)
   audio = new AudioManager();
