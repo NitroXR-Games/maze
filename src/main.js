@@ -12,10 +12,11 @@ import { resolveCatches } from './Sentinel.js';
 import { dailySeed } from './DailyChallenge.js';
 import { Scoring } from './Scoring.js';
 import { StatusPill } from './StatusPill.js';
+import { EndRun, OUTCOME, catchOutcome } from './EndRun.js';
 import { NitroXR, getPlayerId, AudioManager } from './nitroxr.js';
 
 let config;
-let scene, maze, player, hud, ghosts, avatars, editor, camRig, audio, statusPill;
+let scene, maze, player, hud, ghosts, avatars, editor, camRig, audio, statusPill, endRun;
 const playerId = getPlayerId();
 
 // Audio helper - module level so both start() and gameLoop() can access it.
@@ -43,6 +44,12 @@ const playMusicTrack = async (assetId, options = {}) => {
 // Seconds of post-catch invulnerability.
 const CAUGHT_GRACE = 2;
 
+// Lives per run. A sentinel catch costs one; at zero the run is over. The
+// sentinel only appears from level 2, so level 1 is a tutorial that cannot
+// be lost.
+const DEFAULT_LIVES = 3;
+let maxLives = DEFAULT_LIVES;
+
 // Run timer. The old formula used `Date.now() - GameState.startTime`, where
 // startTime was set when the GameState singleton was constructed at module
 // load - so the clock ran through boot, asset fetches and level generation.
@@ -52,12 +59,17 @@ const scoring = new Scoring();
 // so the Mission Script's "same date, same maze" criterion was unreachable.
 let dailyActive = false;
 
+// True while a restart is rebuilding the maze. The frame gate protects
+// level transitions that happen inside a frame; a restart is driven from a
+// key press or a button, outside the loop, so it needs its own guard.
+let restarting = false;
+
 async function startDailyChallenge() {
   const seed = dailySeed();
   dailyActive = true;
-  GameState.currentLevel = 1;
-  GameState.hasWon = false;
-  scoring.reset(); // a new attempt is a new run, not a continuation
+  // A new attempt is a new run, not a continuation: fresh lives, fresh clock.
+  GameState.resetRun(maxLives);
+  scoring.reset();
   await initLevel(seed);
   if (hud) hud.flash(`Daily Challenge — day ${seed}`);
   console.log(`Daily Challenge: seed ${seed}`);
@@ -83,6 +95,11 @@ async function start() {
     config = { mazeWidth: 10, mazeHeight: 10, playerSpeed: 0.05, rotationSpeed: 0.03 };
   }
 
+  // Lives are part of the run, not the level: a run that survives level 2 on
+  // one life is still a run with one life.
+  maxLives = Number.isFinite(config.lives) ? Math.max(1, Math.floor(config.lives)) : DEFAULT_LIVES;
+  GameState.resetRun(maxLives);
+
   maze = new MazeEngine(scene, config);
   player = new Player(scene, config);
   await player.ready;
@@ -93,6 +110,19 @@ async function start() {
   camRig = new CameraRig(scene, maze);
   hud.setView(camRig.label);
   bindViewToggle();
+  bindRestart();
+
+  // End-of-run handling. Every score submission goes through this one
+  // object, so the rule "only a completed run is ranked" has a single
+  // place to live. The game must never submit a score directly - that is
+  // how a short, failed run ends up at the top of an ascending board.
+  endRun = new EndRun({
+    submitScore: (userId, seconds, steps) =>
+      CloudLeaderboard.submitScore(userId, seconds, undefined, steps),
+    uploadGhost: (userId) => ghosts.uploadGhost(userId),
+    showScreen: (screen) => hud.showEndScreen(screen)
+  });
+  hud.onRestart = () => restartRun();
 
   // Runtime status pill. Deliberately NOT awaited: this is a GET /health
   // probe against the Worker, and the game must boot whether or not that
@@ -134,6 +164,40 @@ function bindViewToggle() {
   });
 }
 
+// R restarts a finished run. Only from the end screen: R mid-run would be an
+// accidental reset (it sits next to the movement keys), and a mid-run reset
+// would hand back the lives you just lost.
+function bindRestart() {
+  if (typeof window === 'undefined') return;
+  window.addEventListener('keydown', e => {
+    if (e.code !== 'KeyR' || e.repeat) return;
+    if (e.target && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
+    if (!GameState.isGameOver()) return;
+    restartRun().catch(err => console.error('Restart failed:', err));
+  });
+}
+
+// A new run: fresh maze, full lives, clock back to zero, no end screen.
+// Everything the previous run touched has to be reset, or the new run
+// inherits it - the step counter's baseline especially, which would
+// otherwise measure the new run against the old run's last position.
+async function restartRun() {
+  if (restarting) return;
+  restarting = true;
+  try {
+    hud.hideEndScreen();
+    GameState.resetRun(maxLives);
+    scoring.reset();
+    hud.resetRun();
+    await initLevel();
+    hud.flash('New run — good luck');
+  } catch (e) {
+    console.error('Restart failed:', e);
+  } finally {
+    restarting = false;
+  }
+}
+
 async function initLevel(seed = null) {
   scene.clear();
   ghosts.reset();
@@ -155,7 +219,11 @@ async function initLevel(seed = null) {
 
 async function gameLoop(input) {
   if (!config) return;
-  if (GameState.isGameOver()) return; // Victory: stop the loop
+  if (GameState.isGameOver()) return; // Victory or defeat: stop the loop
+  // A restart is rebuilding the maze. The frame gate protects transitions
+  // that happen inside a frame; a restart comes from a key press or a
+  // button, outside the loop, so it needs its own guard.
+  if (restarting) return;
   // Start on the first playable frame, and only once: a level change calls
   // initLevel() but must not restart the clock.
   scoring.start();
@@ -225,10 +293,32 @@ async function gameLoop(input) {
   });
   // Brief invulnerability plus a recall, so a sentinel that caught the player
   // cannot immediately re-catch them at the spawn cell.
+  //
+  // A catch costs a life. The last life ends the run - and a defeated run
+  // is never submitted to the leaderboard, because the board ranks on
+  // elapsed time and a short failed run would sit at the top of it.
+  let caught = 0;
+  let grace = CAUGHT_GRACE;
   resolveCatches(player, maze.sentinels, {
     grace: CAUGHT_GRACE,
-    onCatch: (_sentinel, grace) => hud.showCaught(grace)
+    onCatch: (_sentinel, g) => { caught++; grace = g; }
   });
+  for (let i = 0; i < caught; i++) {
+    const livesLeft = GameState.registerCatch();
+    if (catchOutcome(livesLeft) === OUTCOME.DEFEAT) {
+      GameState.setDefeat();
+      // Freeze the clock at the moment of the catch: the end screen shows
+      // the time survived, not the time since the page loaded.
+      const seconds = scoring.finalSeconds();
+      await endRun.finish(OUTCOME.DEFEAT, {
+        seconds, steps: hud.steps, catches: GameState.catches
+      });
+      // No early return: the frame finishes so the scene renders one last
+      // time. The next frame stops at the isGameOver() guard.
+    } else {
+      hud.showCaught(grace, livesLeft);
+    }
+  }
   ghosts.update();
 
   if (avatarPressed) {
@@ -246,7 +336,6 @@ async function gameLoop(input) {
       await initLevel();
     } else if (!GameState.isGameOver()) {
       GameState.setVictory();
-      hud.showVictory();
       // No victory stinger is registered yet; `loop:false` on an existing
       // track would also stop the music when the stinger ends.
       await playMusicTrack('maze_awareness', { category: 'music', volume: 0.35, fade: 1 });
@@ -254,12 +343,10 @@ async function gameLoop(input) {
       // the ascending leaderboard. Steps ride along as display metadata and
       // are deliberately not added in.
       const finalScore = scoring.finalSeconds();
-      await CloudLeaderboard.submitScore(playerId, finalScore, undefined, hud.steps);
-      try {
-        await ghosts.uploadGhost(playerId);
-      } catch (e) {
-        console.error('Ghost upload failed:', e);
-      }
+      // The end screen goes up first; the submission happens behind it.
+      await endRun.finish(OUTCOME.VICTORY, {
+        seconds: finalScore, steps: hud.steps, userId: playerId
+      });
     }
   }
 
