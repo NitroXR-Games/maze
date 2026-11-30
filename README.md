@@ -25,3 +25,4 @@ time (fewest seconds wins); a run you lost is not submitted to the board.
 - `npm test` — headless smoke test (game logic + live cloud wiring)
 - `npm run check` — syntax-check all sources
 - `npm run build` — browser bundle (`maze.js`, gitignored)
+- `node tools/perf/measure.mjs` — scene-graph / triangle / CPU-cost baseline and per-camera frustum visibility (no GPU required; see `tools/perf/README.md`)
