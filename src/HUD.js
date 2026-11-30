@@ -24,9 +24,11 @@ export class HUD {
       this.helpEl.style.cssText = 'margin-top:6px;font-size:0.75rem;opacity:0.8;';
       // Player-facing only. Editor/avatar tools are shown separately so the
       // help line describes the game instead of debug affordances.
-      this.helpEl.textContent = 'Move: WASD/arrows · Turn: Q/E · View: V · Daily: N · Log: L · Hide UI: H';
+      this.helpEl.textContent = 'Move: WASD/arrows · Turn: Q/E · View: V · Daily: N · Log: L · Hide UI: H · Perf: P';
       this.teleEl = document.createElement('div');
       this.teleEl.style.cssText = 'margin-top:6px;font-size:0.75rem;opacity:0.8;';
+      this.perfEl = document.createElement('div');
+      this.perfEl.style.cssText = 'display:none;margin-top:6px;font-size:0.72rem;line-height:1.45;color:#a0ffb8;white-space:pre;border-top:1px solid rgba(0,255,65,0.25);padding-top:6px;';
       this.viewEl = document.createElement('div');
       this.viewEl.style.cssText = 'margin-top:2px;font-size:0.85rem;color:#7dfcff;';
       // Editor banner: entering edit mode used to be signalled only by a
@@ -41,6 +43,9 @@ export class HUD {
       this.root.appendChild(this.helpEl);
       this.root.appendChild(this.teleEl);
       document.body.appendChild(this.root);
+      // Perf lives outside the HUD root so it can stay visible when H hides
+      // the debug chrome. It's diagnostic, not game UI.
+      document.body.appendChild(this.perfEl);
 
       // End-of-run screen. Victory and defeat share one panel so the player
       // gets the same affordance either way - and, crucially, a way to start
@@ -76,6 +81,11 @@ export class HUD {
       this.caughtEl.style.cssText = 'position:fixed;top:26%;left:50%;transform:translateX(-50%);z-index:15;display:none;font-family:monospace;font-size:1.1rem;color:#ff6b6b;background:rgba(0,0,0,0.7);padding:10px 22px;border:1px solid #ff6b6b;border-radius:8px;white-space:nowrap;';
       document.body.appendChild(this.caughtEl);
     }
+    // Perf overlay is independent from the HUD-visibility toggle: H hides debug
+    // chrome, P shows perf. They serve different purposes and should not fight.
+    this.perfVisible = false;
+    this._lastPerfSample = 0;
+
     this.update();
     this._lastFrame = 0;
     this._fps = 0;
@@ -208,6 +218,48 @@ export class HUD {
 
   toggleVisible() {
     return this.setVisible(!this.visible);
+  }
+
+  setPerfVisible(on) {
+    this.perfVisible = !!on;
+    if (this.isDOM) {
+      this.perfEl.style.display = this.perfVisible ? 'block' : 'none';
+      if (!this.perfVisible) this.perfEl.textContent = '';
+    }
+    this._lastPerfSample = 0; // sample immediately on next frame
+    return this.perfVisible;
+  }
+
+  togglePerf() {
+    return this.setPerfVisible(!this.perfVisible);
+  }
+
+  // Renders the Three.js renderer.info counters. Throttled so it doesn't churn
+  // the DOM every frame; `dt` is seconds since the last sample. The overlay is
+  // intentionally independent of HUD visibility (P, not H).
+  updatePerf(info, dt) {
+    if (!this.perfVisible || !this.isDOM) return;
+    const now = Date.now();
+    if (this._lastPerfSample && (now - this._lastPerfSample) < 250) return;
+    const sampleDt = this._lastPerfSample ? (now - this._lastPerfSample) / 1000 : (dt || 0.016);
+    this._lastPerfSample = now;
+    const r = info?.render || {};
+    const m = info?.memory || {};
+    const calls = r.calls ?? 0;
+    const tris = r.triangles ?? 0;
+    const lines = r.lines ?? 0;
+    const points = r.points ?? 0;
+    const geoms = m.geometries ?? 0;
+    const tex = m.textures ?? 0;
+    const fps = sampleDt > 0 ? Math.round(1 / sampleDt) : 0;
+    const frameMs = sampleDt > 0 ? (sampleDt * 1000).toFixed(1) : '?';
+    this.perfEl.textContent =
+      `PERF (P)\n` +
+      `fps ${String(fps).padStart(3)}  frame ${frameMs} ms\n` +
+      `draw calls ${calls}\n` +
+      `triangles  ${tris.toLocaleString('en-US')}\n` +
+      `lines ${lines}  points ${points}\n` +
+      `geoms ${geoms}  textures ${tex}`;
   }
 
   // Victory is a game state, not debug chrome, so it survives hiding the HUD.
