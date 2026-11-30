@@ -237,11 +237,17 @@ async function gameLoop(input) {
   // Edge-detected: a held key would otherwise strobe the UI 60x a second.
   const hudPressed = input.toggleHud && !gameLoop._prevHud;
   gameLoop._prevHud = input.toggleHud;
+  const perfPressed = input.togglePerf && !gameLoop._prevPerf;
+  gameLoop._prevPerf = input.togglePerf;
 
   if (hudPressed) {
     const shown = hud.toggleVisible();
     // Only flash when the HUD is coming back, otherwise the flash is invisible.
     if (shown) hud.flash('UI shown');
+  }
+  if (perfPressed) {
+    const shown = hud.togglePerf();
+    hud.flash(shown ? 'Perf overlay on' : 'Perf overlay off');
   }
   gameLoop._prevToggle = input.toggleEditor;
   gameLoop._prevAvatar = input.changeAvatar;
@@ -353,6 +359,10 @@ async function gameLoop(input) {
   // Third-person follow: the headset owns the camera pose, so locomotion
   // moves the rig. Desktop players get the selected camera mode.
   camRig.update(player.position, player.rotation);
+
+  // Perf overlay reads renderer.info (draw calls, triangles, geometries,
+  // textures). Updated after scene.update() so the sample reflects this frame.
+  hud.updatePerf(scene.renderer?.info, input.deltaTime ?? 0.016);
 
   scene.update(input.deltaTime ?? 0.016);
 }
